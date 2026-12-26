@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Box Inventory</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<style>
+  :root { --blue:#2563eb; --bg:#f4f5f7; --card:#fff; --text:#1f2937; --muted:#6b7280; --line:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--blue); color:#fff; padding:14px 16px; font-weight:700; font-size:18px; position:sticky; top:0; z-index:5; }
+  nav { display:flex; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:52px; z-index:4; }
+  nav button { flex:1; padding:12px 0; border:0; background:none; font-size:15px; font-weight:600; color:var(--muted); border-bottom:3px solid transparent; cursor:pointer; }
+  nav button.active { color:var(--blue); border-bottom-color:var(--blue); }
+  main { padding:16px; max-width:640px; margin:0 auto; padding-bottom:80px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .boxrow { display:flex; align-items:center; gap:12px; padding:12px; background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:8px; cursor:pointer; }
+  .boxnum { font-weight:800; font-size:18px; color:var(--blue); min-width:64px; }
+  .boxcontents { color:var(--muted); font-size:14px; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  input, textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; font-size:16px; margin-bottom:10px; font-family:inherit; }
+  textarea { min-height:110px; resize:vertical; }
+  button.primary { display:block; width:100%; padding:12px; border:0; border-radius:10px; background:var(--blue); color:#fff; font-size:16px; font-weight:700; cursor:pointer; margin-bottom:10px; }
+  button.secondary { display:block; width:100%; padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--text); font-size:15px; font-weight:600; cursor:pointer; margin-bottom:10px; }
+  button.danger { color:#dc2626; border-color:#fecaca; }
+  .muted { color:var(--muted); font-size:13px; }
+  .photos { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+  .photos img { width:100px; height:100px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
+  .qr { display:flex; justify-content:center; padding:12px; }
+  .hidden { display:none; }
+  h2 { margin:4px 0 12px; font-size:20px; }
+  .search { margin-bottom:12px; }
+</style>
+</head>
+<body>
+<header>📦 Box Inventory</header>
+<nav>
+  <button id="tab-boxes" class="active" onclick="showTab('boxes')">Boxes</button>
+  <button id="tab-scan" onclick="showTab('scan')">Scan</button>
+  <button id="tab-settings" onclick="showTab('settings')">Settings</button>
+</nav>
+<main>
+  <!-- BOXES LIST -->
+  <section id="view-boxes">
+    <input id="search" class="search" placeholder="Search boxes or contents…" oninput="renderBoxes()">
+    <button class="primary" onclick="newBox()">+ New Box</button>
+    <div id="boxlist"></div>
+  </section>
+
+  <!-- SCAN -->
+  <section id="view-scan" class="hidden">
+    <div class="card">
+      <h2>Scan a box QR code</h2>
+      <div id="reader"></div>
+      <div class="muted" style="margin:8px 0">…or type the box number:</div>
+      <input id="manual" placeholder="e.g. 0001" inputmode="numeric">
+      <button class="primary" onclick="openManual()">Open Box</button>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="hidden">
+    <div class="card">
+      <h2>Settings</h2>
+      <div id="modeInfo" class="muted" style="margin-bottom:12px"></div>
+      <label class="muted">Supabase Project URL</label>
+      <input id="setUrl" placeholder="https://xxxx.supabase.co">
+      <label class="muted">Supabase anon key</label>
+      <input id="setKey" placeholder="eyJhbGciOi…">
+      <button class="primary" onclick="saveSettings()">Save & Connect</button>
+      <button class="secondary" onclick="clearSettings()">Use local mode (this device only)</button>
+    </div>
+  </section>
+
+  <!-- EDIT BOX -->
+  <section id="view-edit" class="hidden">
+    <div class="card">
+      <h2 id="editTitle">New Box</h2>
+      <label class="muted">Box number</label>
+      <input id="eNum" placeholder="0001" inputmode="numeric">
+      <label class="muted">What's in this box?</label>
+      <textarea id="eContents" placeholder="Winter clothes, blankets, holiday lights…"></textarea>
+      <label class="muted">Photos</label>
+      <div id="ePhotos" class="photos"></div>
+      <input type="file" id="eFile" accept="image/*" multiple onchange="addPhotos(this)" style="margin-bottom:10px">
+      <button class="primary" onclick="saveBox()">Save Box</button>
+      <button class="secondary" onclick="showTab('boxes')">Cancel</button>
+    </div>
+  </section>
+
+  <!-- BOX DETAIL -->
+  <section id="view-detail" class="hidden">
+    <div class="card">
+      <h2 id="dNum"></h2>
+      <div id="dContents" style="white-space:pre-wrap; margin-bottom:12px"></div>
+      <div id="dPhotos" class="photos"></div>
+      <div id="dQr" class="qr"></div>
+      <button class="primary" onclick="printQr()">🖨 Print QR Label</button>
+      <button class="secondary" onclick="editCurrent()">✏️ Edit</button>
+      <button class="secondary danger" onclick="deleteCurrent()">🗑 Delete Box</button>
+      <button class="secondary" onclick="location.hash=''; showTab('boxes')">← All Boxes</button>
+    </div>
+  </section>
+</main>
+<script>
+let db = null, currentBox = null, editPhotos = [], editing = false, scanner = null;
+
+function getCfg(){
+  const s = JSON.parse(localStorage.getItem('bi_settings')||'null');
+  const url = (s&&s.url) || window.SUPABASE_URL || '';
+  const key = (s&&s.key) || window.SUPABASE_KEY || '';
+  return {url, key};
+}
+function initDb(){
+  const {url,key} = getCfg();
+  db = (url && key && window.supabase) ? window.supabase.createClient(url,key) : null;
+  const info = document.getElementById('modeInfo');
+  if(info) info.textContent = db ? '✅ Connected to cloud database (Supabase). Boxes sync across all your devices.'
+    : '⚠️ Local mode: boxes are saved only in this browser. Add your Supabase URL and key to sync everywhere.';
+}
+
+/* ---------- data layer ---------- */
+async function listBoxes(){
+  if(db){ const {data,error} = await db.from('boxes').select('*').order('box_number'); if(error) throw error; return data||[]; }
+  return JSON.parse(localStorage.getItem('bi_boxes')||'[]');
+}
+async function getBox(n){
+  if(db){ const {data,error} = await db.from('boxes').select('*').eq('box_number',n).maybeSingle(); if(error) throw error; return data; }
+  return (await localAll()).find(b=>b.box_number===n) || null;
+}
+async function upsertBox(box){
+  if(db){ const {error} = await db.from('boxes').upsert(box); if(error) throw error; return; }
+  const all = await localAll(); const i = all.findIndex(b=>b.box_number===box.box_number);
+  if(i>=0) all[i]=box; else all.push(box);
+  localStorage.setItem('bi_boxes', JSON.stringify(all));
+}
+async function deleteBox(n){
+  if(db){ const {error} = await db.from('boxes').delete().eq('box_number',n); if(error) throw error; return; }
+  localStorage.setItem('bi_boxes', JSON.stringify((await localAll()).filter(b=>b.box_number!==n)));
+}
+async function localAll(){ return JSON.parse(localStorage.getItem('bi_boxes')||'[]'); }
+
+/* ---------- ui ---------- */
+function showTab(t){
+  stopScan();
+  ['boxes','scan','settings','edit','detail'].forEach(v=>document.getElementById('view-'+v).classList.add('hidden'));
+  document.getElementById('view-'+t).classList.remove('hidden');
+  ['boxes','scan','settings'].forEach(x=>document.getElementById('tab-'+x).classList.toggle('active', x===t));
+  if(t==='boxes') renderBoxes();
+  if(t==='scan') startScan();
+  if(t==='settings'){ initDb(); const {url,key}=getCfg(); document.getElementById('setUrl').value=(JSON.parse(localStorage.getItem('bi_settings')||'null')?url:''); document.getElementById('setKey').value=(JSON.parse(localStorage.getItem('bi_settings')||'null')?key:''); }
+}
+async function renderBoxes(){
+  const q = document.getElementById('search').value.toLowerCase();
+  try{
+    const boxes = (await listBoxes()).filter(b => !q || b.box_number.toLowerCase().includes(q) || (b.contents||'').toLowerCase().includes(q));
+    document.getElementById('boxlist').innerHTML = boxes.length ? boxes.map(b=>
+      `<div class="boxrow" onclick="location.hash='#/box/${b.box_number}'"><div class="boxnum">${esc(b.box_number)}</div><div class="boxcontents">${esc(b.contents||'No contents listed')}</div><div class="muted">${(b.photos||[]).length? '📷'+b.photos.length : ''}</div></div>`
+    ).join('') : '<div class="card muted">No boxes yet. Tap “+ New Box” to create your first one.</div>';
+  }catch(e){ document.getElementById('boxlist').innerHTML = `<div class="card">⚠️ ${esc(e.message||'Database error. Check Settings.')}</div>`; }
+}
+function esc(s){ return String(s||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function newBox(){
+  let next = '0001';
+  try{ const all = await listBoxes(); const nums = all.map(b=>parseInt(b.box_number,10)).filter(n=>!isNaN(n)); if(nums.length) next = String(Math.max(...nums)+1).padStart(4,'0'); }catch(e){}
+  editing = false; editPhotos = [];
+  document.getElementById('editTitle').textContent = 'New Box';
+  document.getElementById('eNum').value = next; document.getElementById('eNum').readOnly = false;
+  document.getElementById('eContents').value = '';
+  renderEditPhotos(); showEdit();
+}
+function showEdit(){ document.getElementById('view-edit').classList.remove('hidden'); ['boxes','scan','settings','detail'].forEach(v=>document.getElementById('view-'+v).classList.add('hidden')); }
+function renderEditPhotos(){
+  document.getElementById('ePhotos').innerHTML = editPhotos.map((p,i)=>`<div style="position:relative"><img src="${p}" style="cursor:pointer" onclick="delPhoto(${i})" title="Tap to remove"><span style="position:absolute;top:2px;right:6px;font-weight:800;color:#fff;text-shadow:0 0 3px #000">✕</span></div>`).join('');
+}
+function delPhoto(i){ editPhotos.splice(i,1); renderEditPhotos(); }
+function addPhotos(input){
+  [...input.files].forEach(f=>{ const r = new FileReader(); r.onload = e=>{ const img = new Image(); img.onload = ()=>{ const c=document.createElement('canvas'); const sc=Math.min(1,1000/Math.max(img.width,img.height)); c.width=img.width*sc; c.height=img.height*sc; c.getContext('2d').drawImage(img,0,0,c.width,c.height); editPhotos.push(c.toDataURL('image/jpeg',0.7)); renderEditPhotos(); }; img.src = e.target.result; }; r.readAsDataURL(f); });
+  input.value='';
+}
+async function saveBox(){
+  const n = document.getElementById('eNum').value.trim();
+  if(!n) return alert('Please enter a box number.');
+  try{
+    await upsertBox({box_number:n, contents:document.getElementById('eContents').value, photos:editPhotos, updated_at:new Date().toISOString()});
+    location.hash = '#/box/'+n;
+  }catch(e){ alert('Save failed: '+(e.message||e)); }
+}
+async function openBox(n){
+  try{
+    const b = await getBox(n);
+    if(!b){ alert('Box "'+n+'" not found. Create it from the Boxes tab.'); location.hash=''; showTab('boxes'); return; }
+    currentBox = b;
+    document.getElementById('dNum').textContent = '📦 Box '+b.box_number;
+    document.getElementById('dContents').textContent = b.contents || 'No contents listed.';
+    document.getElementById('dPhotos').innerHTML = (b.photos||[]).map(p=>`<img src="${p}" onclick="window.open('${p}')">`).join('');
+    const qrEl = document.getElementById('dQr'); qrEl.innerHTML='';
+    new QRCode(qrEl, {text: boxUrl(n), width:200, height:200});
+    ['boxes','scan','settings','edit'].forEach(v=>document.getElementById('view-'+v).classList.add('hidden'));
+    document.getElementById('view-detail').classList.remove('hidden');
+  }catch(e){ alert('Load failed: '+(e.message||e)); }
+}
+function boxUrl(n){ return location.origin + location.pathname + '#/box/' + n; }
+function editCurrent(){ editing = true; editPhotos = [...(currentBox.photos||[])]; document.getElementById('editTitle').textContent = 'Edit Box '+currentBox.box_number; document.getElementById('eNum').value = currentBox.box_number; document.getElementById('eNum').readOnly = true; document.getElementById('eContents').value = currentBox.contents||''; renderEditPhotos(); showEdit(); }
+async function deleteCurrent(){ if(!confirm('Delete box '+currentBox.box_number+'?')) return; await deleteBox(currentBox.box_number); location.hash=''; showTab('boxes'); }
+function printQr(){
+  const c = document.getElementById('dQr').querySelector('canvas'); if(!c) return;
+  const w = window.open('','_blank');
+  w.document.write(`<html><head><title>Label ${esc(currentBox.box_number)}</title></head><body style="text-align:center;font-family:sans-serif"><h1>Box ${esc(currentBox.box_number)}</h1><img src="${c.toDataURL()}" style="width:70mm"><p style="font-size:12px">Scan to see contents</p></body></html>`);
+  w.document.close(); w.print();
+}
+
+/* ---------- scanner ---------- */
+function startScan(){
+  if(!window.Html5Qrcode) return;
+  scanner = new Html5Qrcode('reader');
+  scanner.start({facingMode:'environment'}, {fps:10, qrbox:250}, txt=>{
+    const m = txt.match(/#\/box\/([A-Za-z0-9_-]+)/);
+    const n = m ? m[1] : (/^\d{1,8}$/.test(txt.trim()) ? txt.trim().padStart(4,'0') : null);
+    if(n){ stopScan().then(()=>openBox(n)); }
+  }, ()=>{}).catch(e=>{ document.getElementById('reader').innerHTML = '<div class="muted">Camera unavailable — use the box number field below.</div>'; });
+}
+function stopScan(){ if(scanner){ try{ scanner.stop().then(()=>scanner.clear()).catch(()=>{}); }catch(e){} scanner=null; } return Promise.resolve(); }
+function openManual(){ const n = document.getElementById('manual').value.trim(); if(!n) return; stopScan(); openBox(n.padStart(4,'0')); }
+
+/* ---------- settings ---------- */
+function saveSettings(){ localStorage.setItem('bi_settings', JSON.stringify({url:document.getElementById('setUrl').value.trim(), key:document.getElementById('setKey').value.trim()})); initDb(); alert(db ? 'Connected! Your boxes now sync to the cloud.' : 'Could not initialize — check the URL and key.'); showTab('boxes'); }
+function clearSettings(){ localStorage.removeItem('bi_settings'); initDb(); showTab('boxes'); }
+
+/* ---------- router ---------- */
+function route(){ const m = location.hash.match(/#\/box\/([A-Za-z0-9_-]+)/); if(m) openBox(m[1]); else showTab('boxes'); }
+window.addEventListener('hashchange', route);
+initDb(); route();
+</script>
+</body>
+</html>
